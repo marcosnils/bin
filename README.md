@@ -23,6 +23,7 @@ While this makes distribution easier, it creates challenges for updates and trac
   - [GitHub Releases](#github-releases)
   - [Gitlab Releases](#gitlab-releases)
   - [Codeberg Releases](#codeberg-releases)
+  - [Forgejo Releases](#forgejo-releases)
   - [Docker Images](#docker-images)
   - [HTTP Releases (Hashicorp, Helm)](#http-releases)
   - [Go Install](#go-install)
@@ -165,6 +166,32 @@ or explicit
 
 ```shell
 bin install --provider codeberg codeberg.org/custom/repo
+```
+
+### Forgejo Releases
+
+Releases from any [Forgejo](https://forgejo.org) instance. `bin` detects Forgejo automatically by checking the host's `/api/forgejo/v1/version` endpoint.
+
+#### Configuration
+
+| Environment Variable       | Mandatory | Description                                                                                                                                                   |
+| -------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FORGEJO_TOKEN_<hostname>` | no        | access token for one instance, with `.` and `-` in the hostname replaced by `_`, e.g. `FORGEJO_TOKEN_git_example_com`. Needed for private repos |
+
+#### Usage
+
+```shell
+# installs latest forgejo-runner release
+bin install code.forgejo.org/forgejo/runner
+
+# installs a specific release
+bin install code.forgejo.org/forgejo/runner/releases/tag/v12.0.0
+```
+
+or explicit, e.g. for a Gitea instance or one behind a proxy that hides the Forgejo API
+
+```shell
+bin install --provider forgejo git.example.com/owner/repo
 ```
 
 ### Docker Images

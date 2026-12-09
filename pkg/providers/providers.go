@@ -91,8 +91,12 @@ func New(u, provider string) (Provider, error) {
 		return newGitLab(purl)
 	}
 
-	if strings.Contains(purl.Host, "codeberg") || provider == "codeberg" {
-		return newCodeberg(purl)
+	if isCodebergHost(purl) || provider == "codeberg" {
+		return newForgejo(purl, "codeberg")
+	}
+
+	if provider == "forgejo" {
+		return newForgejo(purl, "forgejo")
 	}
 
 	if strings.Contains(purl.Host, "get.helm.sh") || provider == "helm" {
@@ -101,6 +105,10 @@ func New(u, provider string) (Provider, error) {
 
 	if strings.Contains(purl.Host, "releases.hashicorp.com") || provider == "hashicorp" {
 		return newHashiCorp(purl)
+	}
+
+	if provider == "" && isForgejo(purl) {
+		return newForgejo(purl, "forgejo")
 	}
 
 	return nil, fmt.Errorf("Can't find provider for url %s", u)

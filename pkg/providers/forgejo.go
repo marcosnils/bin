@@ -1,18 +1,24 @@
 package providers
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"code.gitea.io/sdk/gitea"
 	"github.com/caarlos0/log"
 	"github.com/marcosnils/bin/pkg/assets"
+	"github.com/marcosnils/bin/pkg/httpclient"
 )
 
-type codeberg struct {
+type forgejo struct {
+	id     string
 	url    *url.URL
 	client *gitea.Client
 	owner  string
@@ -21,7 +27,7 @@ type codeberg struct {
 	token  string
 }
 
-func (c *codeberg) Fetch(opts *FetchOpts) (*File, error) {
+func (c *forgejo) Fetch(opts *FetchOpts) (*File, error) {
 	var release *gitea.Release
 
 	// If we have a tag, let's fetch from there
@@ -79,7 +85,7 @@ func (c *codeberg) Fetch(opts *FetchOpts) (*File, error) {
 
 // GetLatestVersion checks the latest repo release and
 // returns the corresponding name and url to fetch the version
-func (c *codeberg) GetLatestVersion() (string, string, error) {
+func (c *forgejo) GetLatestVersion() (string, string, error) {
 	log.Debugf("Getting latest release for %s/%s", c.owner, c.repo)
 	release, _, err := c.client.GetLatestRelease(c.owner, c.repo)
 	if err != nil {
@@ -89,14 +95,17 @@ func (c *codeberg) GetLatestVersion() (string, string, error) {
 	return release.TagName, release.HTMLURL, nil
 }
 
-func (c *codeberg) GetID() string {
-	return "codeberg"
+func (c *forgejo) GetID() string {
+	return c.id
 }
 
-func newCodeberg(u *url.URL) (Provider, error) {
+// newForgejo returns a provider for a Forgejo (or Gitea) instance. id is the
+// provider ID saved in the config: "codeberg" for codeberg.org, "forgejo" for
+// any other instance.
+func newForgejo(u *url.URL, id string) (Provider, error) {
 	s := strings.Split(u.Path, "/")
 	if len(s) < 3 {
-		return nil, fmt.Errorf("error parsing Codeberg URL %s, can't find owner and repo", u.String())
+		return nil, fmt.Errorf("error parsing Forgejo URL %s, can't find owner and repo", u.String())
 	}
 
 	// it's a specific releases URL
@@ -114,23 +123,57 @@ func newCodeberg(u *url.URL) (Provider, error) {
 
 	}
 
-	token := os.Getenv("CODEBERG_TOKEN")
-
-	// Codeberg uses Gitea/Forgejo, use the Gitea SDK
-	baseURL := fmt.Sprintf("https://%s/", u.Hostname())
-
-	var client *gitea.Client
-	var err error
-
+	token := forgejoToken(u)
+	opts := []gitea.ClientOption{gitea.SetHTTPClient(httpclient.Client)}
 	if token != "" {
-		client, err = gitea.NewClient(baseURL, gitea.SetToken(token))
-	} else {
-		client, err = gitea.NewClient(baseURL)
+		opts = append(opts, gitea.SetToken(token))
 	}
-
+	client, err := gitea.NewClient(fmt.Sprintf("https://%s/", u.Host), opts...)
 	if err != nil {
-		return nil, fmt.Errorf("error initializing Codeberg client %v", err)
+		return nil, fmt.Errorf("error initializing Forgejo client %v", err)
 	}
 
-	return &codeberg{url: u, client: client, owner: s[1], repo: s[2], tag: tag, token: token}, nil
+	return &forgejo{id: id, url: u, client: client, owner: s[1], repo: s[2], tag: tag, token: token}, nil
+}
+
+// forgejoToken returns FORGEJO_TOKEN_<hostname>, e.g. FORGEJO_TOKEN_git_example_com,
+// falling back to CODEBERG_TOKEN on codeberg hosts. Tokens are scoped to a
+// host so they are never sent to another instance.
+func forgejoToken(u *url.URL) string {
+	if t := os.Getenv("FORGEJO_TOKEN_" + strings.NewReplacer(".", "_", "-", "_").Replace(u.Hostname())); t != "" {
+		return t
+	}
+	if isCodebergHost(u) {
+		return os.Getenv("CODEBERG_TOKEN")
+	}
+	return ""
+}
+
+func isCodebergHost(u *url.URL) bool {
+	return strings.Contains(u.Host, "codeberg")
+}
+
+// isForgejo reports whether u's host serves the Forgejo API.
+func isForgejo(u *url.URL) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://%s/api/forgejo/v1/version", u.Host), nil)
+	if err != nil {
+		return false
+	}
+	resp, err := httpclient.Client.Do(req)
+	if err != nil {
+		log.Debugf("%s is not a Forgejo instance: %v", u.Host, err)
+		return false
+	}
+	defer resp.Body.Close()
+	var v struct {
+		Version string `json:"version"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&v) != nil || v.Version == "" {
+		log.Debugf("%s is not a Forgejo instance: HTTP %d", u.Host, resp.StatusCode)
+		return false
+	}
+	log.Debugf("%s is a Forgejo %s instance", u.Host, v.Version)
+	return true
 }
