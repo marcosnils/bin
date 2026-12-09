@@ -7,7 +7,10 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 )
+
+var promptMu sync.Mutex
 
 type LiteralStringer string
 
@@ -30,6 +33,9 @@ func SelectWithDefault(msg string, opts []fmt.Stringer, defaultIdx int) (interfa
 	if len(opts) == 1 {
 		return opts[0], nil
 	}
+	// binaries can be processed in parallel; prompt for one at a time
+	promptMu.Lock()
+	defer promptMu.Unlock()
 	fmt.Printf("\n%s\n", msg)
 	for i, o := range opts {
 		if i == defaultIdx {
