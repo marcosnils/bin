@@ -4,17 +4,21 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 
 	"github.com/caarlos0/log"
 	"github.com/fatih/color"
+	"github.com/marcosnils/bin/pkg/assets"
 	"github.com/marcosnils/bin/pkg/config"
 	"github.com/marcosnils/bin/pkg/providers"
 	"github.com/spf13/cobra"
 )
 
 type ensureCmd struct {
-	cmd *cobra.Command
+	cmd  *cobra.Command
+	jobs int
 }
 
 func newEnsureCmd() *ensureCmd {
@@ -27,6 +31,9 @@ func newEnsureCmd() *ensureCmd {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := validateJobs(root.jobs); err != nil {
+				return err
+			}
 			cfg := config.Get()
 			binsToProcess := map[string]*config.Binary{}
 
@@ -43,10 +50,9 @@ func newEnsureCmd() *ensureCmd {
 				binsToProcess = cfg.Bins
 			}
 
-			// TODO: code smell here, this pretty much does
-			// the same thing as install logic. Refactor to
-			// use the same code in both places
-			for _, binCfg := range binsToProcess {
+			toInstall := []*config.Binary{}
+			for _, p := range slices.Sorted(maps.Keys(binsToProcess)) {
+				binCfg := binsToProcess[p]
 				ep := os.ExpandEnv(binCfg.Path)
 				_, err := os.Stat(ep)
 
@@ -57,7 +63,9 @@ func newEnsureCmd() *ensureCmd {
 					}
 
 					h := sha256.New()
-					if _, err := io.Copy(h, f); err != nil {
+					_, err = io.Copy(h, f)
+					f.Close()
+					if err != nil {
 						return err
 					}
 
@@ -70,7 +78,20 @@ func newEnsureCmd() *ensureCmd {
 				} else if !os.IsNotExist(err) {
 					continue
 				}
+				toInstall = append(toInstall, binCfg)
+			}
 
+			// Progress bars of parallel downloads would overwrite each other
+			if len(toInstall) > 1 && root.jobs > 1 {
+				assets.SetProgressBar(false)
+				defer assets.SetProgressBar(true)
+			}
+
+			// TODO: code smell here, this pretty much does
+			// the same thing as install logic. Refactor to
+			// use the same code in both places
+			return runJobs(len(toInstall), root.jobs, func(i int) error {
+				binCfg := toInstall[i]
 				p, err := providers.New(binCfg.URL, binCfg.Provider)
 				if err != nil {
 					return err
@@ -89,7 +110,7 @@ func newEnsureCmd() *ensureCmd {
 					return err
 				}
 
-				hash, err := saveToDisk(pResult, ep, true)
+				hash, err := saveToDisk(pResult, os.ExpandEnv(binCfg.Path), true)
 				if err != nil {
 					return fmt.Errorf("error installing binary: %w", err)
 				}
@@ -109,11 +130,12 @@ func newEnsureCmd() *ensureCmd {
 					return err
 				}
 				log.Infof("Done ensuring %s to %s", os.ExpandEnv(binCfg.Path), color.GreenString(binCfg.Version))
-			}
-			return nil
+				return nil
+			})
 		},
 	}
 
 	root.cmd = cmd
+	addJobsFlag(root.cmd, &root.jobs)
 	return root
 }
