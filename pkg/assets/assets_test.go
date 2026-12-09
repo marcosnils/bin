@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -594,3 +595,54 @@ var (
 	resticBz2 = []byte{66, 90, 104, 57, 49, 65, 89, 38, 83, 89, 24, 11, 14, 155, 0, 0, 4, 17, 128, 64, 0, 58, 33, 28, 32, 32, 0, 49, 0, 211, 77, 4, 13, 13, 52, 12, 156, 40, 142, 213, 199, 197, 220, 145, 78, 20, 36, 6, 2, 195, 166, 192}
 	resticXz  = []byte{253, 55, 122, 88, 90, 0, 0, 4, 230, 214, 180, 70, 2, 0, 33, 1, 22, 0, 0, 0, 116, 47, 229, 163, 1, 0, 12, 114, 101, 115, 116, 105, 99, 32, 98, 105, 110, 97, 114, 121, 0, 0, 0, 0, 66, 239, 118, 192, 237, 71, 78, 43, 0, 1, 37, 13, 113, 25, 196, 182, 31, 182, 243, 125, 1, 0, 0, 0, 0, 4, 89, 90}
 )
+
+func TestCheckExecutable(t *testing.T) {
+	pad := func(b []byte) []byte { return append(b, make([]byte, 64)...) }
+	zipBuf := new(bytes.Buffer)
+	zw := zip.NewWriter(zipBuf)
+	if _, err := zw.Create("META-INF/MANIFEST.MF"); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name    string
+		file    string
+		content []byte
+		wantErr bool
+	}{
+		{"elf", "tool", pad([]byte("\x7fELF")), false},
+		{"pe", "tool.exe", pad([]byte("MZ")), false},
+		{"macho", "tool", pad([]byte{0xCF, 0xFA, 0xED, 0xFE}), false},
+		{"shebang", "tool", []byte("#!/bin/sh\necho ok\n"), false},
+		{"windows script", "tool.cmd", []byte("@echo off\r\n"), false},
+		{"jar", "tool.jar", zipBuf.Bytes(), false},
+		{"zip", "tool", zipBuf.Bytes(), true},
+		{"html", "tool", []byte("<!DOCTYPE html><html><body>Not Found</body></html>"), true},
+		{"text", "tool", []byte("abc123  tool-linux-amd64\n"), true},
+		{"empty", "tool", nil, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r, err := CheckExecutable(c.file, bytes.NewReader(c.content))
+			if c.wantErr {
+				if err == nil {
+					t.Fatal("expected an error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, c.content) {
+				t.Errorf("content changed by the check: got %d bytes, want %d", len(got), len(c.content))
+			}
+		})
+	}
+}
