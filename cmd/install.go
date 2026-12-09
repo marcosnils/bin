@@ -138,6 +138,11 @@ func checkFinalPath(path, fileName string) (string, error) {
 func saveToDisk(f *providers.File, path string, overwrite bool) ([]byte, error) {
 	epath := os.ExpandEnv(path)
 
+	data, err := assets.CheckExecutable(f.Name, f.Data)
+	if err != nil {
+		return nil, err
+	}
+
 	dir := filepath.Dir(epath)
 	base := filepath.Base(epath)
 
@@ -155,7 +160,7 @@ func saveToDisk(f *providers.File, path string, overwrite bool) ([]byte, error) 
 	}
 
 	h := sha256.New()
-	tr := io.TeeReader(f.Data, h)
+	tr := io.TeeReader(data, h)
 
 	log.Infof("Copying for %s@%s into %s", f.Name, f.Version, epath)
 	_, err = io.Copy(file, tr)

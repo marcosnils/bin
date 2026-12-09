@@ -2,6 +2,7 @@ package assets
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"compress/bzip2"
 	"compress/gzip"
@@ -759,4 +760,50 @@ func isSupportedExt(filename string) bool {
 	}
 
 	return true
+}
+
+// windowsScriptExts lists script extensions Windows runs directly, such as
+// the .cmd wrapper written by the docker provider.
+var windowsScriptExts = map[string]bool{
+	".cmd": true,
+	".bat": true,
+	".ps1": true,
+}
+
+// CheckExecutable reports an error when the content of r is not something
+// that can be run: an ELF, PE or Mach-O binary, a script with a shebang, a
+// .jar or a Windows script. It returns a reader that yields the full content
+// of r, including the bytes read for the check.
+func CheckExecutable(name string, r io.Reader) (io.Reader, error) {
+	br := bufio.NewReader(r)
+	head, err := br.Peek(262)
+	if err != nil && err != io.EOF && err != bufio.ErrBufferFull {
+		return nil, err
+	}
+
+	if bytes.HasPrefix(head, []byte("#!")) {
+		return br, nil
+	}
+
+	ext := strings.ToLower(filepath.Ext(name))
+	if windowsScriptExts[ext] {
+		return br, nil
+	}
+
+	t, err := filetype.Match(head)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case t == matchers.TypeElf, t == matchers.TypeExe, t == matchers.TypeMachO:
+		return br, nil
+	case t == matchers.TypeZip && isJar(name):
+		return br, nil
+	}
+
+	kind := t.MIME.Value
+	if t == types.Unknown {
+		kind = "unknown content"
+	}
+	return nil, fmt.Errorf("%s is not an executable file (detected %s)", name, kind)
 }
