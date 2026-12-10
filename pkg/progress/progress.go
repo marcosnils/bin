@@ -25,6 +25,9 @@ var space = decor.WC{C: decor.DextraSpace}
 // stderr is piped.
 var interactive = term.IsTerminal(os.Stderr.Fd())
 
+// spinnerFrames are shown one per redraw behind the name of a claimed slot.
+var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
 // rows is the container that log lines are printed above while it is up.
 var rows atomic.Pointer[mpb.Progress]
 
@@ -72,6 +75,7 @@ func (logWriter) Write(p []byte) (int, error) {
 // be drawn, has no rows.
 type Rows struct {
 	container *mpb.Progress
+	live      []*mpb.Bar
 }
 
 // NewRows makes log lines print above the rows created from now on.
@@ -81,13 +85,20 @@ func NewRows() *Rows {
 	}
 	container := mpb.New(mpb.WithOutput(os.Stderr))
 	rows.Store(container)
-	return &Rows{container}
+	return &Rows{container: container}
 }
 
-// Wait shuts the rows down and sends log lines to stderr again.
+// Wait takes the rows off the screen and sends log lines to stderr again.
 func (r *Rows) Wait() {
 	if r == nil {
 		return
+	}
+	// Rows go only here, all at once. One taken off earlier is drawn once
+	// more in the frame that clears it, next to whatever row took its place,
+	// so the screen shows more rows than there are. The last frame prints
+	// the lines logged since the previous one.
+	for _, row := range r.live {
+		row.SetTotal(-1, true)
 	}
 	r.container.Wait()
 	line.Lock()
@@ -99,12 +110,18 @@ func (r *Rows) Wait() {
 	rows.Store(nil)
 }
 
-// Spinner adds a row that shows name behind a spinner until it is removed.
-func (r *Rows) Spinner(name string) *Row {
-	return r.add(mpb.NopStyle(), mpb.PrependDecorators(
-		decor.Spinner(nil, decor.WC{W: 3}),
-		decor.Name(name, space),
-	))
+// Slots adds n rows that stay until Wait. A slot shows a spinner and a
+// name while a task claims it, and is blank otherwise.
+func (r *Rows) Slots(n int) []*Slot {
+	slots := make([]*Slot, n)
+	if r == nil {
+		return slots
+	}
+	for i := range slots {
+		slots[i] = &Slot{}
+		r.add(mpb.NopStyle(), mpb.PrependDecorators(slots[i].text()))
+	}
+	return slots
 }
 
 // Counter adds a row below the others that shows "name done/total", with
@@ -125,11 +142,49 @@ func (r *Rows) add(builder mpb.BarFillerBuilder, options ...mpb.BarOption) *Row 
 		return nil
 	}
 	options = append([]mpb.BarOption{mpb.BarRemoveOnComplete()}, options...)
-	return &Row{bar: r.container.New(-1, builder, options...)}
+	bar := r.container.New(-1, builder, options...)
+	r.live = append(r.live, bar)
+	return &Row{bar: bar}
 }
 
-// Row is one live line that is taken off the screen when it is removed. A
-// nil Row does nothing.
+// Slot is one row of the rows added by Slots, in a fixed position. A nil
+// Slot does nothing.
+type Slot struct {
+	name atomic.Pointer[string]
+}
+
+// text is the decorator of the slot's row.
+func (s *Slot) text() decor.Decorator {
+	frame := 0
+	return decor.Any(func(decor.Statistics) string {
+		name := s.name.Load()
+		if name == nil {
+			return ""
+		}
+		f := spinnerFrames[frame%len(spinnerFrames)]
+		frame++
+		return "  " + f + " " + *name
+	})
+}
+
+// Set makes the slot show name.
+func (s *Slot) Set(name string) {
+	if s == nil {
+		return
+	}
+	s.name.Store(&name)
+}
+
+// Clear leaves the slot blank.
+func (s *Slot) Clear() {
+	if s == nil {
+		return
+	}
+	s.name.Store(nil)
+}
+
+// Row is one live line of the rows, such as a counter. A nil Row does
+// nothing.
 type Row struct {
 	bar *mpb.Bar
 }
@@ -140,16 +195,6 @@ func (r *Row) Increment() {
 		return
 	}
 	r.bar.IncrInt64(1)
-}
-
-// Remove takes the row off the screen. The container prints the lines
-// logged so far when it next draws, and it draws once more before Wait
-// returns only when a row was removed since its previous frame.
-func (r *Row) Remove() {
-	if r == nil {
-		return
-	}
-	r.bar.SetTotal(-1, true)
 }
 
 // Download copies src into dst under a bar named name for total bytes, or

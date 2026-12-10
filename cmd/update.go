@@ -93,11 +93,22 @@ func newUpdateCmd() *updateCmd {
 			latest := make([]*updateInfo, len(toCheck))
 			checkErrs := make([]error, len(toCheck))
 			rows := progress.NewRows()
+			slots := rows.Slots(min(root.opts.jobs, len(toCheck)))
 			checks := rows.Counter("Checking for updates", len(toCheck))
+			// The checks run from a pool without an identity of their own, so
+			// each one takes a slot to show its name in and gives it back.
+			free := make(chan int, len(slots))
+			for i := range slots {
+				free <- i
+			}
 			err := runJobs(len(toCheck), root.opts.jobs, func(i int) error {
 				b := toCheck[i]
-				row := rows.Spinner(filepath.Base(b.Path))
-				defer row.Remove()
+				slot := <-free
+				slots[slot].Set(filepath.Base(b.Path))
+				defer func() {
+					slots[slot].Clear()
+					free <- slot
+				}()
 				defer checks.Increment()
 				p, err := providers.New(b.URL, b.Provider)
 				if err != nil {
@@ -114,10 +125,6 @@ func newUpdateCmd() *updateCmd {
 				}
 				return err
 			})
-			// The counter is the last row to go, after every check has
-			// stopped logging: the frame that takes it off the screen is
-			// what prints the lines logged meanwhile.
-			checks.Remove()
 			rows.Wait()
 			if err != nil {
 				return err
