@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/caarlos0/log"
 	"github.com/fatih/color"
 	"github.com/hashicorp/go-version"
 	"github.com/marcosnils/bin/pkg/config"
+	"github.com/marcosnils/bin/pkg/progress"
 	"github.com/marcosnils/bin/pkg/prompt"
 	"github.com/marcosnils/bin/pkg/providers"
 	"github.com/spf13/cobra"
@@ -90,8 +92,24 @@ func newUpdateCmd() *updateCmd {
 
 			latest := make([]*updateInfo, len(toCheck))
 			checkErrs := make([]error, len(toCheck))
+			rows := progress.NewRows()
+			slots := rows.Slots(min(root.opts.jobs, len(toCheck)))
+			checks := rows.Counter("Checking for updates", len(toCheck))
+			// The checks run from a pool without an identity of their own, so
+			// each one takes a slot to show its name in and gives it back.
+			free := make(chan int, len(slots))
+			for i := range slots {
+				free <- i
+			}
 			err := runJobs(len(toCheck), root.opts.jobs, func(i int) error {
 				b := toCheck[i]
+				slot := <-free
+				slots[slot].Set(filepath.Base(b.Path))
+				defer func() {
+					slots[slot].Clear()
+					free <- slot
+				}()
+				defer checks.Increment()
 				p, err := providers.New(b.URL, b.Provider)
 				if err != nil {
 					return err
@@ -107,6 +125,7 @@ func newUpdateCmd() *updateCmd {
 				}
 				return err
 			})
+			rows.Wait()
 			if err != nil {
 				return err
 			}

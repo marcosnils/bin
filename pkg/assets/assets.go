@@ -15,7 +15,6 @@ import (
 	"sync/atomic"
 
 	"github.com/caarlos0/log"
-	"github.com/cheggaaa/pb"
 	"github.com/h2non/filetype"
 	"github.com/h2non/filetype/matchers"
 	"github.com/h2non/filetype/types"
@@ -23,6 +22,7 @@ import (
 	"github.com/marcosnils/bin/pkg/config"
 	"github.com/marcosnils/bin/pkg/httpclient"
 	"github.com/marcosnils/bin/pkg/options"
+	"github.com/marcosnils/bin/pkg/progress"
 	bstrings "github.com/marcosnils/bin/pkg/strings"
 	"github.com/xi2/xz"
 )
@@ -443,14 +443,12 @@ func (f *Filter) ProcessURL(gf *FilteredAsset) (*finalFile, error) {
 	// the user which file they want to download
 
 	log.Infof("Starting download of %s", gf.URL)
-	var body io.Reader = res.Body
-	if !hideProgressBar.Load() {
-		bar := pb.Full.Start64(res.ContentLength)
-		defer bar.Finish()
-		body = bar.NewProxyReader(res.Body)
-	}
 	buf := new(bytes.Buffer)
-	_, err = io.Copy(buf, body)
+	if hideProgressBar.Load() {
+		_, err = io.Copy(buf, res.Body)
+	} else {
+		_, err = progress.Download(buf, res.Body, gf.Name, res.ContentLength)
+	}
 	if err != nil {
 		return nil, err
 	}
