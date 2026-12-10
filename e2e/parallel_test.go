@@ -374,6 +374,10 @@ func TestEnsureInstallsInParallel(t *testing.T) {
 			if n := len(e.bins()); n != 12 {
 				t.Errorf("config has %d binaries, want 12", n)
 			}
+			// without a terminal there are no bars, only plain lines
+			if strings.ContainsRune(out, '\x1b') {
+				t.Errorf("output contains escape codes\n%s", out)
+			}
 		})
 	}
 }

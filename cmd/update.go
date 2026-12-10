@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/caarlos0/log"
 	"github.com/fatih/color"
 	"github.com/hashicorp/go-version"
 	"github.com/marcosnils/bin/pkg/config"
+	"github.com/marcosnils/bin/pkg/progress"
 	"github.com/marcosnils/bin/pkg/prompt"
 	"github.com/marcosnils/bin/pkg/providers"
 	"github.com/spf13/cobra"
@@ -90,8 +92,13 @@ func newUpdateCmd() *updateCmd {
 
 			latest := make([]*updateInfo, len(toCheck))
 			checkErrs := make([]error, len(toCheck))
+			rows := progress.NewRows()
+			checks := rows.Counter("Checking for updates", len(toCheck))
 			err := runJobs(len(toCheck), root.opts.jobs, func(i int) error {
 				b := toCheck[i]
+				row := rows.Spinner(filepath.Base(b.Path))
+				defer row.Remove()
+				defer checks.Increment()
 				p, err := providers.New(b.URL, b.Provider)
 				if err != nil {
 					return err
@@ -107,6 +114,11 @@ func newUpdateCmd() *updateCmd {
 				}
 				return err
 			})
+			// The counter is the last row to go, after every check has
+			// stopped logging: the frame that takes it off the screen is
+			// what prints the lines logged meanwhile.
+			checks.Remove()
+			rows.Wait()
 			if err != nil {
 				return err
 			}
