@@ -41,9 +41,8 @@ func newRemoveCmd() *removeCmd {
 				} else if err != nil {
 					return err
 				}
-				ebp := os.ExpandEnv(bp)
-				if _, ok := bins[ebp]; ok {
-					existingToRemove = append(existingToRemove, ebp)
+				if _, ok := bins[bp]; ok {
+					existingToRemove = append(existingToRemove, bp)
 
 					// TODO some providers (like docker) might download
 					// additional things somewhere else, maybe we should

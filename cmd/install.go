@@ -77,7 +77,7 @@ func newInstallCmd() *installCmd {
 			}
 
 			// Convert to absolute path before storing in config
-			absPath, err := filepath.Abs(resolvedPath)
+			absPath, err := configPath(resolvedPath)
 			if err != nil {
 				return fmt.Errorf("error converting to absolute path: %w", err)
 			}
@@ -108,6 +108,21 @@ func newInstallCmd() *installCmd {
 	root.cmd.Flags().StringVarP(&root.opts.provider, "provider", "p", "", "Forces to use a specific provider")
 	root.cmd.Flags().StringVarP(&root.opts.name, "name", "n", "", "Glob pattern to select a specific asset (use asset/file for archive contents)")
 	return root
+}
+
+// configPath returns the absolute path to store in the config.
+// Environment variables are kept as long as they expand to a clean
+// absolute path, so the config can be shared between machines.
+func configPath(path string) (string, error) {
+	epath := os.ExpandEnv(path)
+	absPath, err := filepath.Abs(epath)
+	if err != nil {
+		return "", err
+	}
+	if absPath == epath {
+		return path, nil
+	}
+	return absPath, nil
 }
 
 // checkFinalPath checks if path exists and if it's a dir or not
