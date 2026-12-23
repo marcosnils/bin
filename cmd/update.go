@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 
 	"github.com/caarlos0/log"
 	"github.com/fatih/color"
@@ -25,6 +27,7 @@ type updateOpts struct {
 	skipPathCheck   bool
 	continueOnError bool
 	exclude         []string
+	jobs            int
 }
 
 type updateInfo struct{ version, url string }
@@ -43,13 +46,10 @@ func newUpdateCmd() *updateCmd {
 			// This allows to update binares from a repo that contains
 			// multiple tags for different binaries
 
-			// TODO update should check all binaries with a
-			// certain configured parallelism (default 10, can be changed with -p) and report
-			// which binarines could be potentially upgraded.
-			// It's very likely that we have to extend the provider
-			// interface to support this use-case
+			if err := validateJobs(root.opts.jobs); err != nil {
+				return err
+			}
 
-			toUpdate := map[*updateInfo]*config.Binary{}
 			cfg := config.Get()
 			binsToProcess := map[string]*config.Binary{}
 
@@ -75,9 +75,8 @@ func newUpdateCmd() *updateCmd {
 				excluded[bin] = true
 			}
 
-			updateFailures := map[*config.Binary]error{}
-
-			for p, b := range binsToProcess {
+			toCheck := []*config.Binary{}
+			for _, p := range slices.Sorted(maps.Keys(binsToProcess)) {
 				if excluded[p] {
 					log.Infof("%s is excluded from updates", p)
 					continue
@@ -86,6 +85,13 @@ func newUpdateCmd() *updateCmd {
 					log.Infof("%s is a pinned binary", p)
 					continue
 				}
+				toCheck = append(toCheck, binsToProcess[p])
+			}
+
+			latest := make([]*updateInfo, len(toCheck))
+			checkErrs := make([]error, len(toCheck))
+			err := runJobs(len(toCheck), root.opts.jobs, func(i int) error {
+				b := toCheck[i]
 				p, err := providers.New(b.URL, b.Provider)
 				if err != nil {
 					return err
@@ -94,15 +100,30 @@ func newUpdateCmd() *updateCmd {
 				if s, ok := p.(providers.BinaryPathSetter); ok {
 					s.SetBinaryPath(os.ExpandEnv(b.Path))
 				}
+				latest[i], err = getLatestVersion(b, p)
+				if err != nil && root.opts.continueOnError {
+					checkErrs[i] = fmt.Errorf("Error while getting latest version of %v: %v", b.Path, err)
+					return nil
+				}
+				return err
+			})
+			if err != nil {
+				return err
+			}
 
-				if ui, err := getLatestVersion(b, p); err != nil {
-					if root.opts.continueOnError {
-						updateFailures[b] = fmt.Errorf("Error while getting latest version of %v: %v", b.Path, err)
-						continue
-					}
-					return err
-				} else if ui != nil {
-					toUpdate[ui] = b
+			type update struct {
+				info *updateInfo
+				bin  *config.Binary
+			}
+			toUpdate := []update{}
+			updateFailures := []error{}
+			for i, b := range toCheck {
+				if checkErrs[i] != nil {
+					updateFailures = append(updateFailures, checkErrs[i])
+				}
+				if ui := latest[i]; ui != nil {
+					log.Infof("%s %s -> %s (%s)", b.Path, color.YellowString(b.Version), color.GreenString(ui.version), ui.url)
+					toUpdate = append(toUpdate, update{ui, b})
 				}
 			}
 
@@ -119,7 +140,7 @@ func newUpdateCmd() *updateCmd {
 				for _, err := range updateFailures {
 					log.Warnf("%v", err)
 				}
-				updateFailures = map[*config.Binary]error{}
+				updateFailures = nil
 
 				err := prompt.Confirm("Do you want to continue?")
 				if err != nil {
@@ -130,8 +151,8 @@ func newUpdateCmd() *updateCmd {
 			// TODO	:S code smell here, this pretty much does
 			// the same thing as install logic. Refactor to
 			// use the same code in both places
-			for ui, b := range toUpdate {
-
+			for _, u := range toUpdate {
+				ui, b := u.info, u.bin
 				p, err := providers.New(ui.url, b.Provider)
 				if err != nil {
 					return err
@@ -141,7 +162,7 @@ func newUpdateCmd() *updateCmd {
 				pResult, err := p.Fetch(&providers.FetchOpts{All: root.opts.all, PackagePath: b.PackagePath, SkipPatchCheck: root.opts.skipPathCheck, PackageName: b.RemoteName, PreviousAsset: b.SelectedAsset, PreviousVersion: b.Version, AutoSelectPrevious: !root.opts.all})
 				if err != nil {
 					if root.opts.continueOnError {
-						updateFailures[b] = fmt.Errorf("Error while fetching %v: %w", ui.url, err)
+						updateFailures = append(updateFailures, fmt.Errorf("Error while fetching %v: %w", ui.url, err))
 						continue
 					}
 					return err
@@ -182,6 +203,7 @@ func newUpdateCmd() *updateCmd {
 	root.cmd.Flags().BoolVarP(&root.opts.all, "all", "a", false, "Show all possible download options (skip scoring & filtering)")
 	root.cmd.Flags().BoolVarP(&root.opts.skipPathCheck, "skip-path-check", "p", false, "Skips path checking when looking into packages")
 	root.cmd.Flags().BoolVarP(&root.opts.continueOnError, "continue-on-error", "c", false, "Continues to update next package if an error is encountered")
+	addJobsFlag(root.cmd, &root.opts.jobs)
 	root.cmd.Flags().StringSliceVarP(&root.opts.exclude, "exclude", "x", nil, "Exclude binaries from the update (can be repeated)")
 	return root
 }
@@ -204,6 +226,5 @@ func getLatestVersion(b *config.Binary, p providers.Provider) (*updateInfo, erro
 	}
 
 	log.Debugf("Found new version %s for %s at %s", v, b.Path, u)
-	log.Infof("%s %s -> %s (%s)", b.Path, color.YellowString(b.Version), color.GreenString(v), u)
 	return &updateInfo{v, u}, nil
 }

@@ -72,6 +72,8 @@ scoop install extras/bin
 
 **Tips**: if `bin` is unable to found the right package, try `bin install -a` to show all possible download options (skip scoring & filtering).
 
+`bin update` checks for new versions and `bin ensure` downloads missing binaries 5 at a time. Change it with `-j`, e.g. `bin update -j 10`, or `-j 1` to process one binary at a time.
+
 ## 🎯 Supported providers
 
 ### GitHub Releases
