@@ -39,3 +39,25 @@ func TestGetDefaultPathDoesNotCreateOtherDirs(t *testing.T) {
 		t.Fatalf("%s should not have been created", other)
 	}
 }
+
+func TestGetDefaultPathPrefersExistingWritableDirOverCreatingLocalBin(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	localBin := filepath.Join(home, ".local", "bin")
+	other := filepath.Join(home, "go", "bin")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", localBin+":"+other)
+
+	got, err := getDefaultPath()
+	if err != nil {
+		t.Fatalf("getDefaultPath() error = %v", err)
+	}
+	if got != other {
+		t.Fatalf("getDefaultPath() = %q, want %q", got, other)
+	}
+	if _, err := os.Stat(localBin); !os.IsNotExist(err) {
+		t.Fatalf("%s should not have been created, stat err = %v", localBin, err)
+	}
+}

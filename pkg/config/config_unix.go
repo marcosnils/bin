@@ -26,8 +26,6 @@ func getDefaultPath() (string, error) {
 	for _, p := range strings.Split(penv, ":") {
 		log.Debugf("Checking path %s", p)
 
-		ensureUserLocalBin(p)
-
 		err := checkDirExistsAndWritable(p)
 		if err != nil {
 			log.Debugf("Error [%s] checking path", err)
@@ -37,6 +35,16 @@ func getDefaultPath() (string, error) {
 		log.Debugf("%s seems to be a dir and writable, adding option.", p)
 		opts[options.LiteralStringer(p)] = struct{}{}
 
+	}
+
+	// No writable directory in PATH: as a last resort create $HOME/.local/bin
+	// if it is listed there, so a first run works on fresh systems.
+	if len(opts) == 0 {
+		for _, p := range strings.Split(penv, ":") {
+			if ensureUserLocalBin(p) {
+				return p, nil
+			}
+		}
 	}
 
 	// TODO this logic is also duplicated in the windows config. We should
@@ -68,23 +76,24 @@ func checkDirExistsAndWritable(dir string) error {
 	return err
 }
 
-// ensureUserLocalBin creates $HOME/.local/bin when it is listed in PATH but
-// doesn't exist yet, so it can be picked as the default download dir.
-// Any other directory is left untouched.
-func ensureUserLocalBin(dir string) {
+// ensureUserLocalBin creates $HOME/.local/bin when dir is that path and it
+// doesn't exist yet, and reports whether it did. Any other directory is left
+// untouched.
+func ensureUserLocalBin(dir string) bool {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		return
+		return false
 	}
 	if filepath.Clean(dir) != filepath.Join(home, ".local", "bin") {
-		return
+		return false
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		return
+		return false
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		log.Debugf("Error [%s] creating %s", err, dir)
-		return
+		return false
 	}
-	log.Debugf("Created %s", dir)
+	log.Infof("Created %s", dir)
+	return true
 }
