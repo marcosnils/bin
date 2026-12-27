@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/caarlos0/log"
@@ -36,6 +37,16 @@ func getDefaultPath() (string, error) {
 
 	}
 
+	// No writable directory in PATH: as a last resort create $HOME/.local/bin
+	// if it is listed there, so a first run works on fresh systems.
+	if len(opts) == 0 {
+		for _, p := range strings.Split(penv, ":") {
+			if ensureUserLocalBin(p) {
+				return p, nil
+			}
+		}
+	}
+
 	// TODO this logic is also duplicated in the windows config. We should
 	// move it to config.go
 	if len(opts) == 0 {
@@ -63,4 +74,26 @@ func checkDirExistsAndWritable(dir string) error {
 	// TODO make this work in non unix platforms
 	err := unix.Access(dir, unix.W_OK)
 	return err
+}
+
+// ensureUserLocalBin creates $HOME/.local/bin when dir is that path and it
+// doesn't exist yet, and reports whether it did. Any other directory is left
+// untouched.
+func ensureUserLocalBin(dir string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return false
+	}
+	if filepath.Clean(dir) != filepath.Join(home, ".local", "bin") {
+		return false
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		return false
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Debugf("Error [%s] creating %s", err, dir)
+		return false
+	}
+	log.Infof("Created %s", dir)
+	return true
 }
