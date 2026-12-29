@@ -151,7 +151,7 @@ func TestGitLabFetchKeepsPackagePath(t *testing.T) {
 		case "/api/v4/projects/owner/repo/packages":
 			fmt.Fprint(w, `[]`)
 		case "/tool.tar.gz":
-			w.Write(archive.Bytes())
+			_, _ = w.Write(archive.Bytes())
 		default:
 			http.NotFound(w, r)
 		}
