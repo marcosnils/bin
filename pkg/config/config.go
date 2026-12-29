@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/caarlos0/log"
 )
@@ -113,9 +114,14 @@ func Get() *config {
 	return &cfg
 }
 
+// mu serializes config changes, which binaries processed in parallel make.
+var mu sync.Mutex
+
 // UpsertBinary adds or updats an existing
 // binary resource in the config
 func UpsertBinary(c *Binary) error {
+	mu.Lock()
+	defer mu.Unlock()
 	if c != nil {
 		cfg.Bins[c.Path] = c
 		err := write()
@@ -130,6 +136,8 @@ func UpsertBinary(c *Binary) error {
 // RemoveBinaries removes the specified paths
 // from bin configuration. It doesn't care about the order
 func RemoveBinaries(paths []string) error {
+	mu.Lock()
+	defer mu.Unlock()
 	for _, p := range paths {
 		delete(cfg.Bins, p)
 	}

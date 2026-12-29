@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/caarlos0/log"
 	"github.com/cheggaaa/pb"
@@ -410,6 +411,13 @@ func SanitizeName(name, version string) string {
 	return r.Replace(name)
 }
 
+var hideProgressBar atomic.Bool
+
+// SetProgressBar enables or disables the download progress bar.
+func SetProgressBar(enabled bool) {
+	hideProgressBar.Store(!enabled)
+}
+
 // ProcessURL processes a FilteredAsset by uncompressing/unarchiving the URL of the asset.
 func (f *Filter) ProcessURL(gf *FilteredAsset) (*finalFile, error) {
 	f.name = gf.Name
@@ -435,15 +443,17 @@ func (f *Filter) ProcessURL(gf *FilteredAsset) (*finalFile, error) {
 	// the user which file they want to download
 
 	log.Infof("Starting download of %s", gf.URL)
-	bar := pb.Full.Start64(res.ContentLength)
-	barReader := bar.NewProxyReader(res.Body)
-	defer bar.Finish()
+	var body io.Reader = res.Body
+	if !hideProgressBar.Load() {
+		bar := pb.Full.Start64(res.ContentLength)
+		defer bar.Finish()
+		body = bar.NewProxyReader(res.Body)
+	}
 	buf := new(bytes.Buffer)
-	_, err = io.Copy(buf, barReader)
+	_, err = io.Copy(buf, body)
 	if err != nil {
 		return nil, err
 	}
-	bar.Finish()
 	return f.processReader(buf)
 }
 
