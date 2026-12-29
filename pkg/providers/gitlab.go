@@ -209,6 +209,7 @@ func (g *gitLab) GetLatestVersion() (string, string, error) {
 	svToTagName := map[string]string{}
 	tagNameToRelease := map[string]*gitlab.Release{}
 	for _, release := range releases {
+		tagNameToRelease[release.TagName] = release
 		tagName := strings.TrimPrefix(release.TagName, "v")
 		sv, err := semver.NewVersion(tagName)
 		if err != nil {
@@ -217,7 +218,6 @@ func (g *gitLab) GetLatestVersion() (string, string, error) {
 		if sv.PreRelease == "" && sv.Metadata == "" {
 			svs = append(svs, sv)
 			svToTagName[sv.String()] = release.TagName
-			tagNameToRelease[release.TagName] = release
 		}
 	}
 	if len(svs) > 0 {
