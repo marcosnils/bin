@@ -7,8 +7,10 @@ import (
 	"compress/gzip"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -537,11 +539,7 @@ func (f *Filter) decompressedName() string {
 
 func (f *Filter) processTar(name string, r io.Reader) (*finalFile, error) {
 	tr := tar.NewReader(r)
-	tarFiles := map[string][]byte{}
-	if len(f.opts.PackagePath) > 0 {
-		log.Debugf("Processing tag with PackagePath %s\n", f.opts.PackagePath)
-	}
-	execFiles := map[string][]byte{}
+	files := map[string]archiveFile{}
 	for {
 		header, err := tr.Next()
 		if err == io.EOF {
@@ -549,10 +547,6 @@ func (f *Filter) processTar(name string, r io.Reader) (*finalFile, error) {
 		} else if err != nil {
 			return nil, err
 		} else if header.FileInfo().IsDir() {
-			continue
-		}
-
-		if !f.opts.SkipPathCheck && len(f.opts.PackagePath) > 0 && !f.packagePathMatches(header.Name) {
 			continue
 		}
 
@@ -565,40 +559,10 @@ func (f *Filter) processTar(name string, r io.Reader) (*finalFile, error) {
 			if err != nil {
 				return nil, err
 			}
-			tarFiles[header.Name] = bs
-			if header.FileInfo().Mode()&0o111 != 0 {
-				execFiles[header.Name] = bs
-			}
+			files[header.Name] = archiveFile{data: bs, executable: header.FileInfo().Mode()&0o111 != 0}
 		}
 	}
-	if len(execFiles) > 0 {
-		log.Debugf("Filtering tar candidates to %d executable file(s)", len(execFiles))
-		tarFiles = execFiles
-	} else {
-		log.Debugf("No executable files found in tar archive, considering all files")
-	}
-	if len(tarFiles) == 0 {
-		return nil, fmt.Errorf("no files found in tar archive, use -p flag to manually select . PackagePath [%s]", f.opts.PackagePath)
-	}
-
-	var err error
-	if tarFiles, err = f.applyFilePattern(tarFiles); err != nil {
-		return nil, err
-	}
-
-	as := make([]*Asset, 0)
-	for f := range tarFiles {
-		as = append(as, &Asset{Name: f, URL: ""})
-	}
-	choice, err := f.FilterAssets(name, as)
-	if err != nil {
-		return nil, err
-	}
-	selectedFile := choice.String()
-
-	tf := tarFiles[selectedFile]
-
-	return &finalFile{Source: bytes.NewReader(tf), Name: filepath.Base(selectedFile), PackagePath: selectedFile}, nil
+	return f.selectArchiveFile("tar", name, files)
 }
 
 func (f *Filter) processBz2(name string, r io.Reader) (*finalFile, error) {
@@ -618,12 +582,7 @@ func (f *Filter) processXz(name string, r io.Reader) (*finalFile, error) {
 
 func (f *Filter) processZip(name string, r io.Reader) (*finalFile, error) {
 	zr := zipstream.NewReader(r)
-
-	zipFiles := map[string][]byte{}
-	zipExecFiles := map[string][]byte{}
-	if len(f.opts.PackagePath) > 0 {
-		log.Debugf("Processing tag with PackagePath %s\n", f.opts.PackagePath)
-	}
+	files := map[string]archiveFile{}
 	for {
 		header, err := zr.Next()
 		if err == io.EOF {
@@ -631,10 +590,6 @@ func (f *Filter) processZip(name string, r io.Reader) (*finalFile, error) {
 		} else if err != nil {
 			return nil, err
 		} else if header.Mode().IsDir() {
-			continue
-		}
-
-		if !f.opts.SkipPathCheck && len(f.opts.PackagePath) > 0 && !f.packagePathMatches(header.Name) {
 			continue
 		}
 
@@ -646,42 +601,111 @@ func (f *Filter) processZip(name string, r io.Reader) (*finalFile, error) {
 		if err != nil {
 			return nil, err
 		}
+		files[header.Name] = archiveFile{data: bs, executable: header.Mode()&0o111 != 0}
+	}
+	return f.selectArchiveFile("zip", name, files)
+}
 
-		zipFiles[header.Name] = bs
-		if header.Mode()&0o111 != 0 {
-			zipExecFiles[header.Name] = bs
+type archiveFile struct {
+	data       []byte
+	executable bool
+}
+
+// selectArchiveFile picks the file to install from an archive: the one at the
+// stored package path or, without one, the best match for name.
+func (f *Filter) selectArchiveFile(kind, name string, files map[string]archiveFile) (*finalFile, error) {
+	if len(files) == 0 {
+		return nil, fmt.Errorf("no files found in %s archive", kind)
+	}
+
+	moved := false
+	if f.opts.PackagePath != "" && !f.opts.SkipPathCheck {
+		log.Debugf("Processing %s with PackagePath %s", kind, f.opts.PackagePath)
+		matching := map[string]archiveFile{}
+		for n, file := range files {
+			if f.packagePathMatches(n) {
+				matching[n] = file
+			}
+		}
+		if len(matching) > 0 {
+			files = matching
+		} else {
+			moved = true
 		}
 	}
-	if len(zipExecFiles) > 0 {
-		log.Debugf("Filtering zip candidates to %d executable file(s)", len(zipExecFiles))
-		zipFiles = zipExecFiles
+
+	candidates := map[string][]byte{}
+	for n, file := range files {
+		if file.executable {
+			candidates[n] = file.data
+		}
+	}
+	if len(candidates) > 0 {
+		log.Debugf("Filtering %s candidates to %d executable file(s)", kind, len(candidates))
 	} else {
-		log.Debugf("No executable files found in zip archive, considering all files")
-	}
-	if len(zipFiles) == 0 {
-		return nil, fmt.Errorf("No files found in zip archive. PackagePath [%s]", f.opts.PackagePath)
-	}
-
-	var err error
-	if zipFiles, err = f.applyFilePattern(zipFiles); err != nil {
-		return nil, err
+		log.Debugf("No executable files found in %s archive, considering all files", kind)
+		for n, file := range files {
+			candidates[n] = file.data
+		}
 	}
 
-	as := make([]*Asset, 0)
-	for f := range zipFiles {
-		as = append(as, &Asset{Name: f, URL: ""})
-	}
-	choice, err := f.FilterAssets(name, as)
+	candidates, err := f.applyFilePattern(candidates)
 	if err != nil {
 		return nil, err
 	}
-	selectedFile := choice.String()
 
-	fr := bytes.NewReader(zipFiles[selectedFile])
+	var selected string
+	if moved {
+		selected, err = f.selectMovedFile(slices.Sorted(maps.Keys(candidates)))
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		as := make([]*Asset, 0, len(candidates))
+		for n := range candidates {
+			as = append(as, &Asset{Name: n})
+		}
+		choice, err := f.FilterAssets(name, as)
+		if err != nil {
+			return nil, err
+		}
+		selected = choice.String()
+	}
 
-	// return base of selected file since tar
-	// files usually have folders inside
-	return &finalFile{Name: filepath.Base(selectedFile), Source: fr, PackagePath: selectedFile}, nil
+	// return base of selected file since archives usually have folders inside
+	return &finalFile{Source: bytes.NewReader(candidates[selected]), Name: filepath.Base(selected), PackagePath: selected}, nil
+}
+
+// selectMovedFile picks the replacement for a stored package path that is no
+// longer in the archive. Candidates aren't scored: that could silently replace
+// the installed binary with another one that matches the repo name better.
+func (f *Filter) selectMovedFile(names []string) (string, error) {
+	log.Warnf("%s is no longer in the archive", f.opts.PackagePath)
+	if len(names) == 1 {
+		log.Infof("Using %s, the only candidate", names[0])
+		return names[0], nil
+	}
+
+	// offer the file with the same name as the default, unless it's ambiguous
+	base := SanitizeName(filepath.Base(f.opts.PackagePath), f.opts.PreferredVersion)
+	sameName, defaultIdx := 0, -1
+	opts := make([]fmt.Stringer, len(names))
+	for i, n := range names {
+		opts[i] = options.LiteralStringer(n)
+		if SanitizeName(filepath.Base(n), f.opts.CurrentVersion) == base {
+			sameName++
+			defaultIdx = i
+		}
+	}
+	if sameName != 1 {
+		defaultIdx = -1
+	}
+
+	choice, err := options.SelectWithDefault("Select the file to use from now on:", opts, defaultIdx)
+	if err != nil {
+		return "", fmt.Errorf("%s is no longer in the archive and no other file was selected from [%s]: %w", f.opts.PackagePath, strings.Join(names, ", "), err)
+	}
+	return choice.(options.LiteralStringer).String(), nil
 }
 
 // applyFilePattern filters files by the path portion of NamePattern (the part
