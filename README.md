@@ -147,7 +147,7 @@ Codeberg provider uses the Gitea/Forgejo API (GitHub-compatible) to find release
 
 | Environment Variable | Mandatory | Description                                                                                                               |
 | -------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `CODEBERG_TOKEN`     | no        | set a [token](https://docs.codeberg.org/advanced/access-token/) for authentication. Useful for rate limiting or private repos |
+| `CODEBERG_TOKEN`     | no        | set a [token](https://docs.codeberg.org/advanced/access-token/) for authentication. Useful for rate limiting or private repos. Only sent to codeberg.org |
 
 #### Usage
 

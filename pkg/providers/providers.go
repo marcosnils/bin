@@ -8,6 +8,10 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/caarlos0/log"
+	"github.com/marcosnils/bin/pkg/assets"
+	"github.com/marcosnils/bin/pkg/httpclient"
 )
 
 var ErrInvalidProvider = errors.New("invalid provider")
@@ -112,6 +116,21 @@ func New(u, provider string) (Provider, error) {
 	}
 
 	return nil, fmt.Errorf("Can't find provider for url %s", u)
+}
+
+// setCredentials adds an instance's credentials to the download of an asset
+// hosted on that instance. Releases can link to assets on any host, which must
+// not receive them.
+func setCredentials(gf *assets.FilteredAsset, instance *url.URL, header, value string) {
+	u, err := url.Parse(gf.URL)
+	if err != nil || !httpclient.SameOrigin(u, instance) {
+		log.Debugf("%s is not hosted on %s, downloading it without credentials", gf.Name, instance.Host)
+		return
+	}
+	if gf.ExtraHeaders == nil {
+		gf.ExtraHeaders = map[string]string{}
+	}
+	gf.ExtraHeaders[header] = value
 }
 
 // BinaryPathSetter is implemented by providers that need the path of the

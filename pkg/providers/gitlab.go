@@ -166,10 +166,7 @@ func (g *gitLab) Fetch(opts *FetchOpts) (*File, error) {
 	}
 
 	if g.token != "" {
-		if gf.ExtraHeaders == nil {
-			gf.ExtraHeaders = map[string]string{}
-		}
-		gf.ExtraHeaders["PRIVATE-TOKEN"] = g.token
+		setCredentials(gf, g.client.BaseURL(), "PRIVATE-TOKEN", g.token)
 	}
 
 	outFile, err := f.ProcessURL(gf)

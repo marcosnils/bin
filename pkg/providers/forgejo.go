@@ -67,7 +67,8 @@ func (c *forgejo) Fetch(opts *FetchOpts) (*File, error) {
 
 	gf.ExtraHeaders = map[string]string{"Accept": "application/octet-stream"}
 	if c.token != "" {
-		gf.ExtraHeaders["Authorization"] = fmt.Sprintf("token %s", c.token)
+		instance := &url.URL{Scheme: "https", Host: c.url.Host}
+		setCredentials(gf, instance, "Authorization", fmt.Sprintf("token %s", c.token))
 	}
 
 	outFile, err := f.ProcessURL(gf)
@@ -137,13 +138,12 @@ func newForgejo(u *url.URL, id string) (Provider, error) {
 }
 
 // forgejoToken returns FORGEJO_TOKEN_<hostname>, e.g. FORGEJO_TOKEN_git_example_com,
-// falling back to CODEBERG_TOKEN on codeberg hosts. Tokens are scoped to a
-// host so they are never sent to another instance.
+// falling back to CODEBERG_TOKEN on codeberg.org.
 func forgejoToken(u *url.URL) string {
 	if t := os.Getenv("FORGEJO_TOKEN_" + strings.NewReplacer(".", "_", "-", "_").Replace(u.Hostname())); t != "" {
 		return t
 	}
-	if isCodebergHost(u) {
+	if strings.EqualFold(u.Hostname(), "codeberg.org") {
 		return os.Getenv("CODEBERG_TOKEN")
 	}
 	return ""

@@ -72,7 +72,7 @@ func (g *gitHub) Fetch(opts *FetchOpts) (*File, error) {
 
 	gf.ExtraHeaders = map[string]string{"Accept": "application/octet-stream"}
 	if g.token != "" {
-		gf.ExtraHeaders["Authorization"] = fmt.Sprintf("token %s", g.token)
+		setCredentials(gf, g.client.BaseURL, "Authorization", fmt.Sprintf("token %s", g.token))
 	}
 
 	outFile, err := f.ProcessURL(gf)
@@ -219,7 +219,9 @@ func newGitHub(u *url.URL) (Provider, error) {
 	gau := os.Getenv("GHES_AUTH_TOKEN")
 	ghes := len(gbu) > 0 && len(guu) > 0 && len(gau) > 0
 
-	if len(token) == 0 && !ghes {
+	if ghes {
+		token = gau
+	} else if len(token) == 0 {
 		token = ghCLIToken()
 	}
 
@@ -227,11 +229,7 @@ func newGitHub(u *url.URL) (Provider, error) {
 
 	var tc *http.Client
 
-	if ghes {
-		tc = oauth2.NewClient(oauthCtx, oauth2.StaticTokenSource(
-			&oauth2.Token{AccessToken: gau},
-		))
-	} else if token != "" {
+	if token != "" {
 		tc = oauth2.NewClient(oauthCtx, oauth2.StaticTokenSource(
 			&oauth2.Token{AccessToken: token},
 		))
