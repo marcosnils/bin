@@ -520,9 +520,9 @@ func (f *Filter) processGz(_ string, r io.Reader) (*finalFile, error) {
 		return nil, err
 	}
 
-	var n string
-	if gr.Name == "" {
-		n = f.decompressedName()
+	n := f.decompressedName()
+	if gr.Name != "" {
+		n = filepath.Base(gr.Name)
 	}
 
 	return &finalFile{Source: gr, Name: n}, nil
