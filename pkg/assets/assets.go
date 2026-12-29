@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/bzip2"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -424,7 +425,19 @@ func (f *Filter) ProcessURL(gf *FilteredAsset) (*finalFile, error) {
 		req.Header.Add(name, value)
 	}
 	log.Debugf("Checking binary from %s", gf.URL)
-	res, err := httpclient.Client.Do(req)
+	client := *httpclient.Client
+	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		// net/http drops Authorization when a redirect leaves the host, but
+		// it doesn't know about GitLab's header
+		if !httpclient.SameOrigin(r.URL, req.URL) {
+			r.Header.Del("PRIVATE-TOKEN")
+		}
+		return nil
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
