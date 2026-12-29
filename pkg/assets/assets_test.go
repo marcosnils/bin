@@ -551,7 +551,8 @@ func TestIsSupportedExt(t *testing.T) {
 
 // TestProcessURLCompressedBinaryName verifies that a bare bzip2/xz compressed
 // binary gets its name from the asset name, since those streams carry no file
-// name (https://github.com/marcosnils/bin/issues/160).
+// name (https://github.com/marcosnils/bin/issues/160). A gzip stream usually
+// does, so its header name is used instead, without any directory part.
 func TestProcessURLCompressedBinaryName(t *testing.T) {
 	cases := []struct {
 		asset string
@@ -559,6 +560,8 @@ func TestProcessURLCompressedBinaryName(t *testing.T) {
 	}{
 		{"restic_0.15.1_linux_amd64.bz2", resticBz2},
 		{"restic_0.15.1_linux_amd64.xz", resticXz},
+		{"restic.gz", resticGz},
+		{"restic_path.gz", pathGz},
 	}
 	for _, c := range cases {
 		t.Run(c.asset, func(t *testing.T) {
@@ -589,8 +592,12 @@ func TestProcessURLCompressedBinaryName(t *testing.T) {
 	}
 }
 
-// "restic binary" compressed with bzip2 and xz respectively.
+// "restic binary" compressed with bzip2, xz and gzip respectively. The gzip
+// header has the file name "restic_0.15.1_linux_amd64", in pathGz with a
+// leading "../".
 var (
 	resticBz2 = []byte{66, 90, 104, 57, 49, 65, 89, 38, 83, 89, 24, 11, 14, 155, 0, 0, 4, 17, 128, 64, 0, 58, 33, 28, 32, 32, 0, 49, 0, 211, 77, 4, 13, 13, 52, 12, 156, 40, 142, 213, 199, 197, 220, 145, 78, 20, 36, 6, 2, 195, 166, 192}
 	resticXz  = []byte{253, 55, 122, 88, 90, 0, 0, 4, 230, 214, 180, 70, 2, 0, 33, 1, 22, 0, 0, 0, 116, 47, 229, 163, 1, 0, 12, 114, 101, 115, 116, 105, 99, 32, 98, 105, 110, 97, 114, 121, 0, 0, 0, 0, 66, 239, 118, 192, 237, 71, 78, 43, 0, 1, 37, 13, 113, 25, 196, 182, 31, 182, 243, 125, 1, 0, 0, 0, 0, 4, 89, 90}
+	resticGz  = []byte{31, 139, 8, 8, 0, 0, 0, 0, 0, 3, 114, 101, 115, 116, 105, 99, 95, 48, 46, 49, 53, 46, 49, 95, 108, 105, 110, 117, 120, 95, 97, 109, 100, 54, 52, 0, 43, 74, 45, 46, 201, 76, 86, 72, 202, 204, 75, 44, 170, 4, 0, 216, 100, 116, 235, 13, 0, 0, 0}
+	pathGz    = []byte{31, 139, 8, 8, 0, 0, 0, 0, 0, 3, 46, 46, 47, 114, 101, 115, 116, 105, 99, 95, 48, 46, 49, 53, 46, 49, 95, 108, 105, 110, 117, 120, 95, 97, 109, 100, 54, 52, 0, 43, 74, 45, 46, 201, 76, 86, 72, 202, 204, 75, 44, 170, 4, 0, 216, 100, 116, 235, 13, 0, 0, 0}
 )
