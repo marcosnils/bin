@@ -1,6 +1,9 @@
 package providers
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -115,5 +118,56 @@ func TestGitLabGetLatestVersion(t *testing.T) {
 				t.Errorf("expected URL %q, got %q", test.expectedURL, u)
 			}
 		})
+	}
+}
+
+func TestGitLabFetchKeepsPackagePath(t *testing.T) {
+	const entry = "tool-v1.0.0/tool"
+	content := []byte("tool binary")
+
+	var archive bytes.Buffer
+	gw := gzip.NewWriter(&archive)
+	tw := tar.NewWriter(gw)
+	if err := tw.WriteHeader(&tar.Header{Name: entry, Mode: 0o755, Size: int64(len(content)), Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v4/projects/owner/repo":
+			fmt.Fprint(w, `{}`)
+		case "/api/v4/projects/owner/repo/releases/v1.0.0":
+			fmt.Fprintf(w, `{"tag_name": "v1.0.0", "assets": {"links": [{"name": "tool.tar.gz", "url": "%s/tool.tar.gz"}]}}`, srv.URL)
+		case "/api/v4/projects/owner/repo/packages":
+			fmt.Fprint(w, `[]`)
+		case "/tool.tar.gz":
+			w.Write(archive.Bytes())
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client, err := gitlab.NewClient("", gitlab.WithBaseURL(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &gitLab{client: client, owner: "owner", repo: "repo"}
+	file, err := g.Fetch(&FetchOpts{Version: "v1.0.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.PackagePath != entry {
+		t.Errorf("expected package path %q, got %q", entry, file.PackagePath)
 	}
 }
