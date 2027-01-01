@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/caarlos0/log"
 	"github.com/fatih/color"
@@ -138,7 +139,21 @@ func newUpdateCmd() *updateCmd {
 				}
 				log.Debugf("Using provider '%s' for '%s'", p.GetID(), ui.url)
 
-				pResult, err := p.Fetch(&providers.FetchOpts{All: root.opts.all, PackagePath: b.PackagePath, SkipPatchCheck: root.opts.skipPathCheck, PackageName: b.RemoteName, PreviousAsset: b.SelectedAsset, PreviousVersion: b.Version, AutoSelectPrevious: !root.opts.all})
+				pattern := updateNamePattern(b.NamePattern, b.Version, ui.version)
+				opts := &providers.FetchOpts{
+					All:                root.opts.all,
+					PackagePath:        b.PackagePath,
+					SkipPatchCheck:     root.opts.skipPathCheck,
+					PackageName:        b.RemoteName,
+					NamePattern:        pattern,
+					PreviousAsset:      b.SelectedAsset,
+					PreviousVersion:    b.Version,
+					AutoSelectPrevious: !root.opts.all,
+				}
+				if root.opts.all {
+					opts.NamePattern = ""
+				}
+				pResult, err := p.Fetch(opts)
 				if err != nil {
 					if root.opts.continueOnError {
 						updateFailures[b] = fmt.Errorf("Error while fetching %v: %w", ui.url, err)
@@ -161,6 +176,7 @@ func newUpdateCmd() *updateCmd {
 					Provider:      p.GetID(),
 					PackagePath:   pResult.PackagePath,
 					SelectedAsset: pResult.SelectedAsset,
+					NamePattern:   pattern,
 				})
 				if err != nil {
 					return err
@@ -206,4 +222,35 @@ func getLatestVersion(b *config.Binary, p providers.Provider) (*updateInfo, erro
 	log.Debugf("Found new version %s for %s at %s", v, b.Path, u)
 	log.Infof("%s %s -> %s (%s)", b.Path, color.YellowString(b.Version), color.GreenString(v), u)
 	return &updateInfo{v, u}, nil
+}
+
+// A glob can select an exact archive and a pattern inside it, or vice versa.
+// Follow a version in the literal part only, keeping the glob unchanged.
+func updateNamePattern(pattern, previous, current string) string {
+	asset, file, ok := strings.Cut(pattern, "/")
+	if !ok || previous == current || strings.ContainsAny(current, "*?[/\\") {
+		return pattern
+	}
+	updateLiteral := func(name string) string {
+		if strings.ContainsAny(name, "*?[") {
+			return name
+		}
+		// Match the version forms used by assets.SanitizeName.
+		for _, v := range []struct{ from, to string }{
+			{previous, current},
+			{strings.TrimPrefix(previous, "v"), strings.TrimPrefix(current, "v")},
+		} {
+			if v.from == "" || v.to == "" {
+				continue
+			}
+			for _, sep := range []string{"-", "_"} {
+				before, after, found := strings.Cut(name, sep+v.from)
+				if found && (after == "" || strings.IndexAny(after, ".-_/") == 0) {
+					return before + sep + v.to + after
+				}
+			}
+		}
+		return name
+	}
+	return updateLiteral(asset) + "/" + updateLiteral(file)
 }
