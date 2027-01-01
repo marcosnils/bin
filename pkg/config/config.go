@@ -38,7 +38,9 @@ type Binary struct {
 	// SelectedAsset is the top-level release asset name chosen on install,
 	// re-used to default the same artefact when upgrading
 	SelectedAsset string `json:"selected_asset"`
-	Pinned        bool   `json:"pinned"`
+	// NamePattern is the user's --name glob, including any archive file pattern.
+	NamePattern string `json:"name_pattern,omitempty"`
+	Pinned      bool   `json:"pinned"`
 }
 
 func CheckAndLoad() error {

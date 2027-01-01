@@ -82,6 +82,12 @@ func newInstallCmd() *installCmd {
 				return fmt.Errorf("error converting to absolute path: %w", err)
 			}
 
+			// A literal filename may contain the current version. Let the
+			// existing version-aware asset and path matching handle it.
+			var pattern string
+			if strings.ContainsAny(root.opts.name, "*?[") {
+				pattern = root.opts.name
+			}
 			err = config.UpsertBinary(&config.Binary{
 				RemoteName:    pResult.Name,
 				Path:          absPath,
@@ -91,6 +97,7 @@ func newInstallCmd() *installCmd {
 				Provider:      p.GetID(),
 				PackagePath:   pResult.PackagePath,
 				SelectedAsset: pResult.SelectedAsset,
+				NamePattern:   pattern,
 			})
 			if err != nil {
 				return err

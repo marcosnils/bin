@@ -80,6 +80,7 @@ func newEnsureCmd() *ensureCmd {
 				pResult, err := p.Fetch(&providers.FetchOpts{
 					Version:            binCfg.Version,
 					PackageName:        binCfg.RemoteName,
+					NamePattern:        binCfg.NamePattern,
 					PackagePath:        binCfg.PackagePath,
 					PreviousAsset:      binCfg.SelectedAsset,
 					PreviousVersion:    binCfg.Version,
@@ -103,6 +104,7 @@ func newEnsureCmd() *ensureCmd {
 					Provider:      p.GetID(),
 					PackagePath:   pResult.PackagePath,
 					SelectedAsset: pResult.SelectedAsset,
+					NamePattern:   binCfg.NamePattern,
 					Pinned:        binCfg.Pinned,
 				})
 				if err != nil {

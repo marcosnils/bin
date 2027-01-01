@@ -159,3 +159,81 @@ func TestUpdateArchivePath(t *testing.T) {
 		}
 	}
 }
+
+func TestNamePatternAcrossReleases(t *testing.T) {
+	t.Run("glob follows new builds", func(t *testing.T) {
+		checkNamePattern(t, "bundle-*.zip/tool-*", "101", "202", "303", "304")
+	})
+	for _, pattern := range []string{
+		"bundle-v1.0.0.zip/bin/tool-v1.0.0",
+		"bundle-v1.0.0.zip/tool-*",
+		"bundle-*.zip/bin/tool-v1.0.0",
+	} {
+		t.Run(pattern, func(t *testing.T) {
+			checkNamePattern(t, pattern, "v1.0.0", "v2.0.0", "v3.0.0", "v3.0.0")
+		})
+	}
+}
+
+func checkNamePattern(t *testing.T, pattern, install, update, next, restore string) {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mytool")
+	cfgFile := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(cfgFile, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BIN_CONFIG", cfgFile)
+	t.Setenv("GHES_AUTH_TOKEN", "test")
+	original := *config.Get()
+	t.Cleanup(func() { *config.Get() = original })
+	config.Get().DefaultPath = dir
+
+	for _, step := range []struct {
+		args           []string
+		version, build string
+	}{
+		{[]string{"install", "github.com/acme/alpha", "mytool", "--name", pattern}, "v1.0.0", install},
+		{[]string{"update", "-y"}, "v2.0.0", update},
+		{[]string{"update", "-y"}, "v3.0.0", next},
+		{[]string{"ensure"}, "v3.0.0", restore},
+	} {
+		// The build number changes independently of the release tag, even
+		// when a release is repackaged before ensure restores a missing file.
+		want := "bin/tool-" + step.build
+		archive := makeArchive(t, "zip", []string{"bin/other", want})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/bundle":
+				_, _ = w.Write(archive)
+			case "/wrong":
+				http.Error(w, "unexpected asset", http.StatusNotFound)
+			default:
+				fmt.Fprintf(w, `{"tag_name": "%[1]s", "html_url": "https://github.com/acme/alpha/releases/tag/%[1]s",
+					"assets": [{"name":"alpha.zip","url":"http://%[2]s/wrong"},
+					           {"name":"bundle-%[3]s.zip","url":"http://%[2]s/bundle"}]}`, step.version, r.Host, step.build)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		t.Setenv("GHES_BASE_URL", srv.URL+"/")
+		t.Setenv("GHES_UPLOAD_URL", srv.URL+"/")
+		if step.args[0] == "ensure" {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		config.Get().Bins = nil // reload from disk like a separate invocation
+		cmd := newRootCmd("", nil).cmd
+		cmd.SetArgs(step.args)
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("%s: %v", step.args[0], err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "new "+want {
+			t.Fatalf("%s installed %q, want %q", step.args[0], got, "new "+want)
+		}
+	}
+}
