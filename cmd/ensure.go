@@ -14,7 +14,12 @@ import (
 )
 
 type ensureCmd struct {
-	cmd *cobra.Command
+	cmd  *cobra.Command
+	opts ensureOpts
+}
+
+type ensureOpts struct {
+	force bool
 }
 
 func newEnsureCmd() *ensureCmd {
@@ -50,7 +55,9 @@ func newEnsureCmd() *ensureCmd {
 				ep := os.ExpandEnv(binCfg.Path)
 				_, err := os.Stat(ep)
 
-				if err == nil {
+				if root.opts.force {
+					log.Infof("Force re-installing %s", ep)
+				} else if err == nil {
 					f, err := os.Open(ep)
 					if err != nil {
 						return err
@@ -115,5 +122,6 @@ func newEnsureCmd() *ensureCmd {
 	}
 
 	root.cmd = cmd
+	root.cmd.Flags().BoolVarP(&root.opts.force, "force", "f", false, "Re-install binaries even if they are present and match the configured hash")
 	return root
 }
