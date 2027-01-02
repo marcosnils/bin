@@ -54,3 +54,25 @@ func TestSaveToDiskPermissions(t *testing.T) {
 		t.Errorf("binary writable by group/others: %v", perm)
 	}
 }
+
+// A download that is not an executable (e.g. an HTML error page) must not
+// replace the installed binary.
+func TestSaveToDiskRejectsNonExecutable(t *testing.T) {
+	dst := filepath.Join(t.TempDir(), "mybin")
+	if err := os.WriteFile(dst, []byte("#!/bin/sh\necho old\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	f := &providers.File{Data: strings.NewReader("<html>Not Found</html>"), Name: "mybin", Version: "1.0.0"}
+	if _, err := saveToDisk(f, dst, true); err == nil {
+		t.Fatal("expected an error for non-executable content")
+	}
+
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "#!/bin/sh\necho old\n" {
+		t.Errorf("installed binary was replaced: %q", got)
+	}
+}
